@@ -38,6 +38,10 @@ const (
 	ReportExecutePath  = "/v1/report/execute/"
 
 	ServiceName = "ai-data-read"
+
+	// Largest AIDataRead 0.4.0 success body (maxDcsResponseBytes).
+	// Apply the same local ceiling to errors, which have no service cap.
+	maxResponseBytes = 6 << 20
 )
 
 // Only platform texts with a known, static meaning may be shown back to the
@@ -286,7 +290,21 @@ func (c *Client) request(
 	}
 	defer response.Body.Close()
 
-	raw, err := io.ReadAll(response.Body)
+	// net/http transparently decompresses gzip. Read one extra byte to
+	// distinguish an exact fit from overflow even without Content-Length.
+	status := response.StatusCode
+	raw, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
+	if len(raw) > maxResponseBytes {
+		return nil, &LocalError{
+			ErrorKind:  "upstream_response_too_large",
+			Message:    "Размер HTTP-ответа AIDataRead превышает предел чтения Read MCP.",
+			HTTPStatus: &status,
+			Details: map[string]any{
+				"endpoint_path": path,
+				"limit_bytes":   maxResponseBytes,
+			},
+		}
+	}
 	if err != nil {
 		// A body read can fail with a read deadline after headers were already
 		// received. net/http can replace the original deadline error with a
@@ -300,18 +318,17 @@ func (c *Client) request(
 
 	payload, ok := decodeJSON(raw)
 	if ok {
-		if isSuccessEnvelope(payload, response.StatusCode) {
+		if isSuccessEnvelope(payload, status, path) {
 			return payload, nil
 		}
 		// A 4xx/5xx body is the service result only when the complete error
 		// envelope is present. success:false plus service alone is not
 		// enough: a partial object must not be mistaken for a CFE error.
-		if isErrorEnvelope(payload, response.StatusCode) {
+		if isErrorEnvelope(payload, status) {
 			return payload, nil
 		}
 	}
 
-	status := response.StatusCode
 	if status == http.StatusUnauthorized {
 		return nil, &LocalError{
 			ErrorKind:  "authentication_failed",
@@ -369,20 +386,50 @@ func transportError(err error, path string) *LocalError {
 	}
 }
 
-func isSuccessEnvelope(payload any, httpStatus int) bool {
+// Match the route discriminator and its primary result, without pinning a
+// service version or validating business data. Empty arrays are valid results.
+func isSuccessEnvelope(payload any, httpStatus int, path string) bool {
 	if httpStatus != http.StatusOK {
 		return false
 	}
 	object, ok := payload.(map[string]any)
-	if !ok {
+	if !ok || object["success"] != true || object["service"] != ServiceName {
 		return false
 	}
-	success, ok := object["success"].(bool)
-	if !ok || !success {
+
+	mode, hasMode := object["mode"]
+	switch path {
+	case PingPath:
+		return !hasMode && object["status"] == "ok"
+	case InfoPath:
+		_, endpoints := object["endpoints"].([]any)
+		_, capabilities := object["capabilities"].(map[string]any)
+		return !hasMode && endpoints && capabilities
+	case QueryValidatePath:
+		return mode == "query-validate" && object["validationStatus"] == "passed"
+	case QueryExecutePath:
+		return mode == "query-execute" && hasArrayField(object["result"], "rows")
+	case DCSExecutePath:
+		return mode == "dcs-execute" && hasArrayField(object["result"], "rows")
+	case DCSRenderPath:
+		return mode == "dcs-render" && hasArrayField(object["tableDocument"], "cells")
+	case ReportListPath:
+		return mode == "report-list" && hasArrayField(object, "reports")
+	case ReportDescribePath:
+		report, _ := object["report"].(map[string]any)
+		name, _ := report["name"].(string)
+		return mode == "report-describe" && name != "" && hasArrayField(report, "variants")
+	case ReportExecutePath:
+		return mode == "report-execute" && hasArrayField(object["tableDocument"], "cells")
+	default:
 		return false
 	}
-	service, ok := object["service"].(string)
-	return ok && service == ServiceName
+}
+
+func hasArrayField(value any, field string) bool {
+	object, _ := value.(map[string]any)
+	_, ok := object[field].([]any)
+	return ok
 }
 
 func isErrorEnvelope(payload any, httpStatus int) bool {

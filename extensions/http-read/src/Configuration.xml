@@ -86,6 +86,9 @@
 			<CommonModule>AIR_ReadCore</CommonModule>
 			<CommonModule>AIR_DcsExecution</CommonModule>
 			<CommonModule>AIR_DcsOutput</CommonModule>
+			<CommonModule>AIR_ReportPolicy</CommonModule>
+			<CommonModule>AIR_ReportDescription</CommonModule>
+			<CommonModule>AIR_ReportRequest</CommonModule>
 			<CommonModule>AIR_ReportExecution</CommonModule>
 			<CommonModule>AIR_ReportProfileBf</CommonModule>
 			<CommonModule>AIR_AccountingReport</CommonModule>

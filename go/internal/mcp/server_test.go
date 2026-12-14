@@ -4,7 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,9 +34,9 @@ func mustArguments(t *testing.T, tool string, raw string) map[string]any {
 
 func mustBody(t *testing.T, tool string, raw string) []byte {
 	t.Helper()
-	body, err := buildBody(tool, mustArguments(t, tool, raw))
+	body, err := encodeJSON(toolsByName[tool].buildBody(mustArguments(t, tool, raw)))
 	if err != nil {
-		t.Fatalf("buildBody(%s): %v", tool, err)
+		t.Fatalf("encode body for %s: %v", tool, err)
 	}
 	return body
 }
@@ -98,7 +104,7 @@ func TestBuildQueryBodyPreservesEmptyAndAbsentOptionalValues(t *testing.T) {
 	body := mustBody(
 		t,
 		ToolValidate,
-		`{"query_text":"ВЫБРАТЬ 1","parameters":[],"limits":{}}`,
+		`{"query_text":"ВЫБРАТЬ 1","parameters":[],"limits":{},"correlation_id":"","requested_user":""}`,
 	)
 	var decoded map[string]json.RawMessage
 	if err := json.Unmarshal(body, &decoded); err != nil {
@@ -109,6 +115,11 @@ func TestBuildQueryBodyPreservesEmptyAndAbsentOptionalValues(t *testing.T) {
 	}
 	if string(decoded["limits"]) != "{}" {
 		t.Fatalf("limits = %s, want {}", decoded["limits"])
+	}
+	for _, field := range []string{"correlationId", "requestedUser"} {
+		if string(decoded[field]) != `""` {
+			t.Fatalf("%s = %s, want an explicit empty string", field, decoded[field])
+		}
 	}
 
 	absent := mustBody(t, ToolValidate, `{"query_text":"ВЫБРАТЬ 1"}`)
@@ -246,7 +257,7 @@ func TestValidateArgumentsRejectsLocallyInvalidForms(t *testing.T) {
 		{
 			name:       "query too long",
 			tool:       ToolValidate,
-			arguments:  `{"query_text":"` + strings.Repeat("x", MaxQueryTextChars+1) + `"}`,
+			arguments:  `{"query_text":"` + strings.Repeat("я", MaxQueryTextChars+1) + `"}`,
 			wantField:  "query_text",
 			wantDetail: "maxLength",
 			wantValue:  MaxQueryTextChars,
@@ -254,7 +265,7 @@ func TestValidateArgumentsRejectsLocallyInvalidForms(t *testing.T) {
 		{
 			name:       "schema too large",
 			tool:       ToolDCSExecute,
-			arguments:  `{"schema_xml":"` + strings.Repeat("x", MaxSchemaXMLBytes+1) + `"}`,
+			arguments:  `{"schema_xml":"` + strings.Repeat("я", MaxSchemaXMLBytes/2+1) + `"}`,
 			wantField:  "schema_xml",
 			wantDetail: "maxBytes",
 			wantValue:  MaxSchemaXMLBytes,
@@ -272,6 +283,27 @@ func TestValidateArgumentsRejectsLocallyInvalidForms(t *testing.T) {
 			tool:       ToolPing,
 			arguments:  `{"bogus":true}`,
 			wantDetail: "unknown_fields",
+		},
+		{
+			name:       "unknown fields before missing or invalid values",
+			tool:       ToolExecute,
+			arguments:  `{"z":true,"limits":[],"a":false}`,
+			wantDetail: "unknown_fields",
+			wantValue:  []string{"a", "z"},
+		},
+		{
+			name:      "missing fields before invalid values",
+			tool:      ToolRender,
+			arguments: `{"schema_xml":1}`,
+			wantField: "report_id",
+		},
+		{
+			name:       "invalid values in caller order",
+			tool:       ToolExecute,
+			arguments:  `{"query_text":1,"limits":[]}`,
+			wantField:  "query_text",
+			wantDetail: "expected",
+			wantValue:  "string",
 		},
 	}
 	for _, test := range tests {
@@ -297,7 +329,7 @@ func TestValidateArgumentsRejectsLocallyInvalidForms(t *testing.T) {
 					)
 				}
 				if test.wantValue != nil &&
-					localError.Details[test.wantDetail] != test.wantValue {
+					!reflect.DeepEqual(localError.Details[test.wantDetail], test.wantValue) {
 					t.Fatalf(
 						"%s = %v, want %v",
 						test.wantDetail,
@@ -313,34 +345,11 @@ func TestValidateArgumentsRejectsLocallyInvalidForms(t *testing.T) {
 	if localError.Message != "Tool arguments must be a JSON object." {
 		t.Fatalf("non-object arguments message = %q", localError.Message)
 	}
-}
 
-func TestEveryToolSchemaValidatesMinimalArguments(t *testing.T) {
-	// Every published schema, including the no-argument ping/info schemas
-	// without a "required" key, must be accepted by the shared validator.
-	arguments := map[string]string{
-		ToolValidate:       `{"query_text":"ВЫБРАТЬ 1"}`,
-		ToolExecute:        `{"query_text":"ВЫБРАТЬ 1"}`,
-		ToolDCSExecute:     `{"schema_xml":"<schema/>"}`,
-		ToolRender:         `{"report_id":"report","schema_xml":"<schema/>"}`,
-		ToolPing:           `{}`,
-		ToolInfo:           `{}`,
-		ToolReportList:     `{}`,
-		ToolReportDescribe: `{"report":"ОстаткиТоваровНаСкладах"}`,
-		ToolReportRun:      `{"report":"ОстаткиТоваровНаСкладах","variant":"Основной"}`,
-	}
-	for _, spec := range toolSpecs {
-		raw, ok := arguments[spec.name]
-		if !ok {
-			t.Fatalf("no minimal argument fixture for %s", spec.name)
-		}
-		if _, localError := validateArguments(
-			spec.schema,
-			json.RawMessage(raw),
-		); localError != nil {
-			t.Fatalf("%s rejected minimal arguments: %s", spec.name, localError.Message)
-		}
-	}
+	t.Run("multibyte values at the limits", func(t *testing.T) {
+		mustArguments(t, ToolValidate, `{"query_text":"`+strings.Repeat("я", MaxQueryTextChars)+`"}`)
+		mustArguments(t, ToolDCSExecute, `{"schema_xml":"`+strings.Repeat("я", MaxSchemaXMLBytes/2)+`"}`)
+	})
 }
 
 func TestServerAdvertisesNineToolsInFixedOrder(t *testing.T) {
@@ -367,19 +376,7 @@ func TestServerAdvertisesNineToolsInFixedOrder(t *testing.T) {
 	}
 }
 
-func TestBuiltinReportToolsUseFixedPathsAndTypedBodies(t *testing.T) {
-	if path, ok := fixedPostPath(ToolReportDescribe); !ok ||
-		path != aidata.ReportDescribePath {
-		t.Fatalf("describe path = %q, %v", path, ok)
-	}
-	if path, ok := fixedPostPath(ToolReportRun); !ok ||
-		path != aidata.ReportExecutePath {
-		t.Fatalf("run path = %q, %v", path, ok)
-	}
-	if _, ok := fixedPostPath(ToolReportList); ok {
-		t.Fatal("report list must use a GET route, not a fixed POST path")
-	}
-
+func TestBuiltinReportToolsUseTypedBodies(t *testing.T) {
 	describe := mustBody(
 		t,
 		ToolReportDescribe,
@@ -465,9 +462,64 @@ func TestBuiltinReportRunRequiresVariantLocally(t *testing.T) {
 	}
 }
 
-func TestUnknownToolAndLocalErrorsAreContractToolResults(t *testing.T) {
+func TestToolRoutingAndLocalErrors(t *testing.T) {
+	cases := []struct {
+		name     string
+		args     string
+		request  string
+		response string
+	}{
+		{ToolValidate, `{"query_text":"ВЫБРАТЬ 1"}`, "POST /v1/query/validate/",
+			`"mode":"query-validate","validationStatus":"passed"`},
+		{ToolExecute, `{"query_text":"ВЫБРАТЬ 1"}`, "POST /v1/query/execute/",
+			`"mode":"query-execute","result":{"rows":[]}`},
+		{ToolDCSExecute, `{"schema_xml":"<schema/>"}`, "POST /v1/dcs/execute/",
+			`"mode":"dcs-execute","result":{"rows":[]}`},
+		{ToolRender, `{"report_id":"report","schema_xml":"<schema/>"}`, "POST /v1/dcs/render/",
+			`"mode":"dcs-render","tableDocument":{"cells":[]}`},
+		{ToolPing, `{}`, "GET /ping/",
+			`"status":"ok"`},
+		{ToolInfo, `{}`, "GET /info/",
+			`"endpoints":[],"capabilities":{}`},
+		{ToolReportList, `{}`, "GET /v1/report/list/",
+			`"mode":"report-list","reports":[]`},
+		{ToolReportDescribe, `{"report":"ОстаткиТоваровНаСкладах"}`, "POST /v1/report/describe/",
+			`"mode":"report-describe","report":{"name":"ОстаткиТоваровНаСкладах","variants":[]}`},
+		{ToolReportRun, `{"report":"ОстаткиТоваровНаСкладах","variant":"Основной"}`, "POST /v1/report/execute/",
+			`"mode":"report-execute","tableDocument":{"cells":[]}`},
+	}
+	responses := make(map[string]string, len(cases))
+	for _, tc := range cases {
+		responses[tc.request] = `{"success":true,"service":"ai-data-read",` + tc.response + "}"
+	}
+	var mu sync.Mutex
+	var requests []string
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		request := r.Method + " " + r.URL.RequestURI()
+		mu.Lock()
+		requests = append(requests, request)
+		mu.Unlock()
+		response, ok := responses[request]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, response)
+	}))
+	defer service.Close()
+	assertRequests := func(t *testing.T, want ...string) {
+		t.Helper()
+		mu.Lock()
+		defer mu.Unlock()
+		if !slices.Equal(requests, want) {
+			t.Fatalf("HTTP requests = %v, want %v", requests, want)
+		}
+		requests = nil
+	}
+
 	settings := config.Settings{
-		BaseURL:   "http://127.0.0.1:1",
+		BaseURL:   service.URL,
 		Username:  "read_user",
 		Password:  "secret",
 		VerifyTLS: true,
@@ -498,22 +550,28 @@ func TestUnknownToolAndLocalErrorsAreContractToolResults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	names := make([]string, 0, len(tools.Tools))
-	for _, tool := range tools.Tools {
-		names = append(names, tool.Name)
+	if len(tools.Tools) != len(cases) {
+		t.Fatalf("ListTools returned %d tools, want %d", len(tools.Tools), len(cases))
 	}
-	if strings.Join(names, ",") != strings.Join([]string{
-		ToolValidate,
-		ToolExecute,
-		ToolDCSExecute,
-		ToolRender,
-		ToolPing,
-		ToolInfo,
-		ToolReportList,
-		ToolReportDescribe,
-		ToolReportRun,
-	}, ",") {
-		t.Fatalf("advertised tools = %v", names)
+	assertRequests(t)
+	for i, tc := range cases {
+		if tools.Tools[i].Name != tc.name {
+			t.Fatalf("tool %d = %q, want %q", i, tools.Tools[i].Name, tc.name)
+		}
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := session.CallTool(ctx, &mcp.CallToolParams{
+				Name:      tc.name,
+				Arguments: json.RawMessage(tc.args),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertRequests(t, tc.request)
+			payload, ok := result.StructuredContent.(map[string]any)
+			if !ok || result.IsError || payload["success"] != true {
+				t.Fatalf("expected the route's successful response, got %v", payload)
+			}
+		})
 	}
 
 	unknown, err := session.CallTool(ctx, &mcp.CallToolParams{
@@ -526,6 +584,7 @@ func TestUnknownToolAndLocalErrorsAreContractToolResults(t *testing.T) {
 	assertLocalErrorPayload(t, unknown, "invalid_argument", map[string]any{
 		"tool": "not_a_tool",
 	})
+	assertRequests(t)
 
 	localInvalid, err := session.CallTool(ctx, &mcp.CallToolParams{
 		Name: ToolValidate,
@@ -541,6 +600,7 @@ func TestUnknownToolAndLocalErrorsAreContractToolResults(t *testing.T) {
 		"field":    "parameters",
 		"expected": "array",
 	})
+	assertRequests(t)
 }
 
 func assertLocalErrorPayload(

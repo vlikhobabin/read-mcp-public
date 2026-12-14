@@ -9,7 +9,7 @@
 					<v8:content>AIR Report Execution</v8:content>
 				</v8:item>
 			</Synonym>
-			<Comment>Политика допуска и read-only запуск встроенных СКД-отчётов по штатной схеме и настройкам варианта.</Comment>
+			<Comment>Применение проверенных настроек и read-only запуск встроенных отчётов.</Comment>
 			<Global>false</Global>
 			<ClientManagedApplication>false</ClientManagedApplication>
 			<Server>true</Server>

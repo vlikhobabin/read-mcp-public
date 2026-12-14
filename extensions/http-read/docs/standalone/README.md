@@ -228,8 +228,10 @@ BSL→HTTP→JSON путь этого примера проверен на 8.3.2
 | `VendorInformationAddress` | `local://ai-data-read` |
 
 Состав объектов: язык `Русский`, роль `AIR_HTTPRead`, общие модули
-`AIR_ReadCore`, `AIR_DcsExecution`, `AIR_DcsOutput`, `AIR_ReportExecution`,
-`AIR_ReportProfileBf`, `AIR_AccountingReport`, HTTP-сервис `AIR_DataRead`.
+`AIR_ReadCore`, `AIR_DcsExecution`, `AIR_DcsOutput`, `AIR_ReportPolicy`,
+`AIR_ReportDescription`, `AIR_ReportRequest`, `AIR_ReportExecution`,
+`AIR_ReportProfileBf`, `AIR_AccountingReport`,
+HTTP-сервис `AIR_DataRead`.
 Базовая сборка не зависит от БСП и БИТ: в ней нет обработчиков записи,
 административных и startup-процедур. Модули учётного пути — нейтральные
 заглушки; профиль БИТ.Финанс и ОСВ в релиз не входят.
@@ -621,10 +623,9 @@ HTTP в этом тесте не является рекомендацией п�
 * Принудительного execution timeout/cancel нет: таймаут клиента обрывает
   только чтение ответа, серверная работа не прерывается.
 * Внутренние экспортные процедуры общих модулей `AIR_ReadCore`,
-  `AIR_DcsExecution`, `AIR_DcsOutput`, `AIR_ReportExecution` — не публичный
-  BSL SDK: они не предназначены для вызова из прикладного кода и не дают
-  способа обойти допуск HTTP-сервиса. Публичный контракт — только
-  HTTP-маршруты.
+  `AIR_DcsExecution`, `AIR_DcsOutput`, `AIR_ReportPolicy`, `AIR_ReportDescription`,
+  `AIR_ReportRequest` и `AIR_ReportExecution` предназначены для работы HTTP-сервиса. Публичный
+  контракт определён его HTTP-маршрутами.
 * Встроенные отчёты — только доверенный allowlist конфигурации/версии и
   проверенных вариантов; произвольная схема, BSL, EPF и регистрация отчёта от
   клиента не принимаются. Это не универсальная поддержка любых отчётов и не

@@ -153,7 +153,7 @@ func persistXLSX(
 	if decoded == nil {
 		return artifactPlaceholder(), decodeDiagnostics
 	}
-	metadataDiagnostics := verifyMetadata(artifact, decoded)
+	verifiedDigest, metadataDiagnostics := verifyMetadata(artifact, decoded)
 	if len(metadataDiagnostics) > 0 {
 		return artifactPlaceholder(), metadataDiagnostics
 	}
@@ -181,12 +181,11 @@ func persistXLSX(
 			nil,
 		)}
 	}
-	digest := sha256.Sum256(decoded)
 	descriptor := map[string]any{
 		"format":         "xlsx",
 		"fileName":       filepath.Base(path),
 		"sizeBytes":      len(decoded),
-		"sha256":         base64.StdEncoding.EncodeToString(digest[:]),
+		"sha256":         verifiedDigest,
 		"sha256Encoding": "base64",
 		"localPath":      path,
 		"contentOmitted": true,
@@ -260,7 +259,7 @@ func removeASCIIWhitespace(value string) string {
 	}, value)
 }
 
-func verifyMetadata(artifact map[string]any, decoded []byte) []any {
+func verifyMetadata(artifact map[string]any, decoded []byte) (string, []any) {
 	diagnostics := []any{}
 
 	sizeBytes, sizeValid := integerValue(artifact["sizeBytes"])
@@ -289,7 +288,7 @@ func verifyMetadata(artifact map[string]any, decoded []byte) []any {
 			"Requested XLSX artifact requires sha256 and sha256Encoding=base64.",
 			map[string]any{"field": "sha256"},
 		))
-		return diagnostics
+		return "", diagnostics
 	}
 	suppliedDigest, err := decodeStrictBase64(sha256Text)
 	if err != nil || len(suppliedDigest) != sha256.Size {
@@ -298,7 +297,7 @@ func verifyMetadata(artifact map[string]any, decoded []byte) []any {
 			"Requested XLSX artifact sha256 must be strict Base64 of 32 bytes.",
 			map[string]any{"field": "sha256"},
 		))
-		return diagnostics
+		return "", diagnostics
 	}
 	actualDigest := sha256.Sum256(decoded)
 	if !hmac.Equal(suppliedDigest, actualDigest[:]) {
@@ -308,7 +307,10 @@ func verifyMetadata(artifact map[string]any, decoded []byte) []any {
 			nil,
 		))
 	}
-	return diagnostics
+	if len(diagnostics) > 0 {
+		return "", diagnostics
+	}
+	return base64.StdEncoding.EncodeToString(actualDigest[:]), nil
 }
 
 func integerValue(value any) (int64, bool) {

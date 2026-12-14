@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -34,6 +35,135 @@ func testSettings(baseURL string, timeout time.Duration) config.Settings {
 	}
 }
 
+func TestResponseMatchesRoute(t *testing.T) {
+	const success = `{"success":true,"service":"ai-data-read","extra":"kept",`
+	const ping = success + `"status":"ok"}`
+	const collection = success + `"mode":"dcs-execute","result":{"resultType":"dcsCollection","rows":[]}}`
+	for _, tt := range []struct {
+		name, path string
+		status     int
+		body       string
+		invalid    bool
+	}{
+		{"ping", PingPath, 200, ping, false},
+		{"info", InfoPath, 200, success + `"endpoints":[],"capabilities":{"query":true}}`, false},
+		{"validate", QueryValidatePath, 200, success + `"mode":"query-validate","validationStatus":"passed"}`, false},
+		{"empty query", QueryExecutePath, 200, success + `"mode":"query-execute","result":{"resultType":"queryResult","rows":[],"rowCount":0}}`, false},
+		{"collection", DCSExecutePath, 200, collection, false},
+		{"render", DCSRenderPath, 200, success + `"mode":"dcs-render","renderStatus":"passed","tableDocument":{"cells":[]}}`, false},
+		{"empty list", ReportListPath, 200, success + `"mode":"report-list","reports":[]}`, false},
+		{"describe", ReportDescribePath, 200, success + `"mode":"report-describe","report":{"name":"R","variants":[]}}`, false},
+		{"report", ReportExecutePath, 200, success + `"mode":"report-execute","report":"R","variant":"V","tableDocument":{"cells":[]}}`, false},
+		{"ping instead of query", QueryExecutePath, 200, ping, true},
+		{"wrong mode with rows", QueryExecutePath, 200, collection, true},
+		{"missing result", QueryExecutePath, 200, success + `"mode":"query-execute"}`, true},
+		{"null rows", QueryExecutePath, 200, success + `"mode":"query-execute","result":{"rows":null}}`, true},
+		{"service error", ReportExecutePath, 403, `{"success":false,"service":"ai-data-read","code":"report_use_denied","message":"Denied","details":{}}`, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tt.status)
+				io.WriteString(w, tt.body)
+			}))
+			defer server.Close()
+			client := New(testSettings(server.URL, time.Second))
+			var got any
+			var err *LocalError
+			switch tt.path {
+			case PingPath, InfoPath, ReportListPath:
+				got, err = client.Get(t.Context(), tt.path)
+			default:
+				got, err = client.Post(t.Context(), tt.path, []byte("{}"))
+			}
+			if requests.Load() != 1 {
+				t.Fatalf("got %d requests, want one", requests.Load())
+			}
+			if tt.invalid {
+				if got != nil || err == nil || err.ErrorKind != "upstream_invalid_response" {
+					t.Fatalf("got %v, %v, want upstream_invalid_response", got, err)
+				}
+				return
+			}
+			want, ok := decodeJSON([]byte(tt.body))
+			if !ok || err != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("got %v, %v, want unchanged %s", got, err, tt.body)
+			}
+		})
+	}
+}
+
+func TestResponseBodyLimit(t *testing.T) {
+	const limit = 6 << 20 // AIDataRead 0.4.0 maxDcsResponseBytes
+	const render = `{"success":true,"service":"ai-data-read","mode":"dcs-render","renderStatus":"passed","tableDocument":{"cells":[{"text":"64"}]}}`
+	const failure = `{"success":false,"service":"ai-data-read","code":"internal_error","message":"Error","details":{}}`
+	for _, tt := range []struct {
+		name   string
+		status int
+		body   string
+		size   int
+		gzip   bool
+	}{
+		{"at limit", 200, render, limit, false},
+		{"one byte over, still streaming", 200, render, limit + 1, false},
+		{"compressed error over limit", 500, failure, limit + 1, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// A truncated prefix would still be valid JSON.
+			body := tt.body + strings.Repeat(" ", tt.size-len(tt.body))
+			release := make(chan struct{})
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				if tt.gzip {
+					w.Header().Set("Content-Encoding", "gzip")
+				}
+				w.WriteHeader(tt.status)
+				w.(http.Flusher).Flush() // no Content-Length
+				if tt.gzip {
+					z := gzip.NewWriter(w)
+					io.WriteString(z, body)
+					z.Close()
+					return
+				}
+				io.WriteString(w, body)
+				if tt.size > limit {
+					w.(http.Flusher).Flush()
+					// Keep the stream open until the client returns.
+					<-release
+				}
+			}))
+			defer server.Close()
+			defer close(release)
+			// A timeout can return both bytes and an error. Use only the
+			// context deadline so we can detect a read that waited for it.
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			client := New(testSettings(server.URL, 0))
+			got, err := client.Post(ctx, DCSRenderPath, []byte("{}"))
+			if ctx.Err() != nil {
+				t.Fatalf("client did not stop reading before the deadline: %v", ctx.Err())
+			}
+			if requests.Load() != 1 {
+				t.Fatalf("got %d requests, want one", requests.Load())
+			}
+			if tt.size == limit {
+				want, _ := decodeJSON([]byte(render))
+				if err != nil || !reflect.DeepEqual(got, want) {
+					t.Fatalf("at limit: got %v, %v", got, err)
+				}
+				return
+			}
+			if got != nil || err == nil || err.ErrorKind != "upstream_response_too_large" ||
+				err.HTTPStatus == nil || *err.HTTPStatus != tt.status || err.Details["limit_bytes"] != limit {
+				t.Fatalf("expected size error without payload, got %v, %#v", got, err)
+			}
+		})
+	}
+}
+
 func TestPostQueryValidateStalledBodyIsUpstreamTimeout(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -42,7 +172,7 @@ func TestPostQueryValidateStalledBodyIsUpstreamTimeout(t *testing.T) {
 		// Headers are already delivered; the body stalls past the client
 		// timeout, so io.ReadAll fails instead of httpClient.Do.
 		time.Sleep(300 * time.Millisecond)
-		_, _ = w.Write([]byte(`{"success":true,"service":"ai-data-read"}`))
+		_, _ = w.Write([]byte(`{"success":true,"service":"ai-data-read","mode":"query-validate","validationStatus":"passed"}`))
 	}))
 	defer server.Close()
 
@@ -63,7 +193,7 @@ func TestPostQueryValidateInvalidUTF8IsInvalidResponse(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"success":true,"service":"ai-data-read","message":"`))
+		_, _ = w.Write([]byte(`{"success":true,"service":"ai-data-read","mode":"query-validate","validationStatus":"passed","message":"`))
 		_, _ = w.Write([]byte{0xff})
 		_, _ = w.Write([]byte(`"}`))
 	}))
