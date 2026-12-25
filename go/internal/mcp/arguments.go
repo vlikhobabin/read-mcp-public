@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
+	"strings"
 	"unicode/utf8"
 
 	"read-mcp-for-1c/internal/aidata"
@@ -117,12 +119,22 @@ func malformedArguments() *aidata.LocalError {
 	return invalidArgument("Tool arguments must be a JSON object.", nil)
 }
 
+var uuidPattern = regexp.MustCompile(`^[a-fA-F0-9]{8}-([a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}$`)
+
 func validateArgument(
 	name string,
 	property map[string]any,
 	value any,
 ) *aidata.LocalError {
 	switch property["type"] {
+	case "integer":
+		n, ok := value.(json.Number)
+		v, err := n.Int64()
+		if !ok || err != nil || v < int64(property["minimum"].(int)) || v > property["maximum"].(int64) {
+			return invalidArgument("Expected an integer within the allowed range.", map[string]any{
+				"field": name, "minimum": property["minimum"], "maximum": property["maximum"],
+			})
+		}
 	case "string":
 		text, ok := value.(string)
 		if !ok {
@@ -130,6 +142,12 @@ func validateArgument(
 				fmt.Sprintf("Argument %s must be a string.", name),
 				map[string]any{"field": name, "expected": "string"},
 			)
+		}
+		if property["format"] == "uuid" && !uuidPattern.MatchString(text) {
+			return invalidArgument("Expected a UUID.", map[string]any{"field": name})
+		}
+		if min, ok := property["minLength"].(int); ok && utf8.RuneCountInString(text) < min {
+			return invalidArgument("Invalid or incomplete string.", map[string]any{"field": name})
 		}
 		if allowed, ok := property["enum"].([]any); ok {
 			if !containsString(allowed, text) {
@@ -181,6 +199,28 @@ func validateArgument(
 				map[string]any{"field": name, "expected": "array"},
 			)
 		}
+		if maxItems, ok := property["maxItems"].(int); ok && len(items) > maxItems {
+			return invalidArgument(
+				fmt.Sprintf("Argument %s exceeds the maximum item count.", name),
+				map[string]any{"field": name, "maxItems": maxItems},
+			)
+		}
+		if itemSchema, ok := property["items"].(map[string]any); ok && itemSchema["type"] == "string" {
+			if len(items) < property["minItems"].(int) {
+				return invalidArgument("Select at least one field.", map[string]any{"field": name})
+			}
+			seen := map[string]bool{}
+			for _, item := range items {
+				if err := validateArgument(name, itemSchema, item); err != nil {
+					return err
+				}
+				key := strings.ToUpper(item.(string))
+				if property["uniqueItems"] == true && seen[key] {
+					return invalidArgument("Select each field only once.", map[string]any{"field": name})
+				}
+				seen[key] = true
+			}
+		}
 		if itemsSchema, ok := property["items"].(map[string]any); ok &&
 			itemsSchema["type"] == "object" {
 			for _, item := range items {
@@ -194,12 +234,6 @@ func validateArgument(
 					)
 				}
 			}
-		}
-		if maxItems, ok := property["maxItems"].(int); ok && len(items) > maxItems {
-			return invalidArgument(
-				fmt.Sprintf("Argument %s exceeds the maximum item count.", name),
-				map[string]any{"field": name, "maxItems": maxItems},
-			)
 		}
 	case "object":
 		if _, ok := value.(map[string]any); !ok {

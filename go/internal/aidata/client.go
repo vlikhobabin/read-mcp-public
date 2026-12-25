@@ -37,6 +37,9 @@ const (
 	ReportDescribePath = "/v1/report/describe/"
 	ReportExecutePath  = "/v1/report/execute/"
 
+	VersionListPath    = "/v1/history/list/"
+	VersionComparePath = "/v1/history/compare/"
+
 	ServiceName = "ai-data-read"
 
 	// Largest AIDataRead 0.4.0 success body (maxDcsResponseBytes).
@@ -413,6 +416,11 @@ func isSuccessEnvelope(payload any, httpStatus int, path string) bool {
 		return mode == "dcs-execute" && hasArrayField(object["result"], "rows")
 	case DCSRenderPath:
 		return mode == "dcs-render" && hasArrayField(object["tableDocument"], "cells")
+	case VersionListPath:
+		_, hasTruncated := object["truncated"].(bool)
+		return mode == "history-list" && hasTruncated && hasArrayField(object, "versions")
+	case VersionComparePath:
+		return mode == "history-compare" && object["truncated"] == false && hasArrayField(object, "changes")
 	case ReportListPath:
 		return mode == "report-list" && hasArrayField(object, "reports")
 	case ReportDescribePath:

@@ -51,7 +51,7 @@
 			</UsePurposes>
 			<ScriptVariant>Russian</ScriptVariant>
 			<Vendor>ai for 1c</Vendor>
-			<Version>0.4.0</Version>
+			<Version>0.5.0</Version>
 			<DefaultLanguage>Language.Русский</DefaultLanguage>
 			<BriefInformation>
 				<v8:item>
@@ -84,6 +84,7 @@
 			<Language>Русский</Language>
 			<Role>AIR_HTTPRead</Role>
 			<CommonModule>AIR_ReadCore</CommonModule>
+			<CommonModule>AIR_ObjectHistory</CommonModule>
 			<CommonModule>AIR_DcsExecution</CommonModule>
 			<CommonModule>AIR_DcsOutput</CommonModule>
 			<CommonModule>AIR_ReportPolicy</CommonModule>

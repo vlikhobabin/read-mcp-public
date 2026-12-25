@@ -18,7 +18,7 @@ import (
 	mcpserver "read-mcp-for-1c/internal/mcp"
 )
 
-const version = "0.4.1"
+const version = "0.5.0"
 
 func main() {
 	settings, err := config.Load(os.Environ())

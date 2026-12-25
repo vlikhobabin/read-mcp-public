@@ -276,6 +276,64 @@
 					</Method>
 				</ChildObjects>
 			</URLTemplate>
+			<URLTemplate uuid="7087704e-5e23-4440-af6e-5ba65212f88f">
+				<Properties>
+					<Name>ListObjectVersions</Name>
+					<Synonym>
+						<v8:item>
+							<v8:lang>ru</v8:lang>
+							<v8:content>Список версий объекта</v8:content>
+						</v8:item>
+					</Synonym>
+					<Comment/>
+					<Template>/v1/history/list/</Template>
+				</Properties>
+				<ChildObjects>
+					<Method uuid="c090fb89-942d-429e-bd9b-91f94bc1d676">
+						<Properties>
+							<Name>POST</Name>
+							<Synonym>
+								<v8:item>
+									<v8:lang>ru</v8:lang>
+									<v8:content>POST</v8:content>
+								</v8:item>
+							</Synonym>
+							<Comment/>
+							<HTTPMethod>POST</HTTPMethod>
+							<Handler>СписокВерсийОбъекта</Handler>
+						</Properties>
+					</Method>
+				</ChildObjects>
+			</URLTemplate>
+			<URLTemplate uuid="4f55b6d7-9015-4b1e-9c9c-e989727cff4f">
+				<Properties>
+					<Name>CompareObjectVersions</Name>
+					<Synonym>
+						<v8:item>
+							<v8:lang>ru</v8:lang>
+							<v8:content>Сравнение версий объекта</v8:content>
+						</v8:item>
+					</Synonym>
+					<Comment/>
+					<Template>/v1/history/compare/</Template>
+				</Properties>
+				<ChildObjects>
+					<Method uuid="87e9d913-56c2-4183-b09d-98f9783294b7">
+						<Properties>
+							<Name>POST</Name>
+							<Synonym>
+								<v8:item>
+									<v8:lang>ru</v8:lang>
+									<v8:content>POST</v8:content>
+								</v8:item>
+							</Synonym>
+							<Comment/>
+							<HTTPMethod>POST</HTTPMethod>
+							<Handler>СравнитьВерсииОбъекта</Handler>
+						</Properties>
+					</Method>
+				</ChildObjects>
+			</URLTemplate>
 		</ChildObjects>
 	</HTTPService>
 </MetaDataObject>

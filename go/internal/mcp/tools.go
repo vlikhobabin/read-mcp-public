@@ -17,6 +17,9 @@ const (
 	ToolReportDescribe = "describe_builtin_report"
 	ToolReportRun      = "run_builtin_report"
 
+	ToolVersionList    = "list_object_versions"
+	ToolVersionCompare = "compare_object_versions"
+
 	MaxQueryTextChars = 65536
 	MaxParameters     = 64
 )
@@ -184,6 +187,42 @@ var toolSpecs = []toolSpec{
 			"variant",
 		),
 	},
+	{
+		name:        ToolVersionList,
+		method:      http.MethodPost,
+		path:        aidata.VersionListPath,
+		buildBody:   buildHistoryBody,
+		description: "List accessible BSP object versions, newest first. Check get_service_info capabilities.objectHistory first. Pass nextBefore as before to continue.",
+		schema:      historySchema(false),
+	},
+	{
+		name:        ToolVersionCompare,
+		method:      http.MethodPost,
+		path:        aidata.VersionComparePath,
+		buildBody:   buildHistoryBody,
+		description: "Compare selected top-level attributes of two saved BSP snapshots. Use version numbers from list_object_versions. Missing snapshots or inaccessible data fail the whole comparison.",
+		schema:      historySchema(true),
+	},
+}
+
+func historySchema(compare bool) map[string]any {
+	props := map[string]any{
+		"object":         map[string]any{"type": "string", "minLength": 1, "maxLength": 160, "description": "Full metadata name such as Документ.Заказ or Справочник.Товары."},
+		"ref":            map[string]any{"type": "string", "minLength": 36, "maxLength": 36, "format": "uuid", "description": "Object UUID."},
+		"correlation_id": correlationProperty(),
+		"requested_user": requestedUserProperty(),
+	}
+	number := map[string]any{"type": "integer", "minimum": 1, "maximum": int64(9999999999)}
+	if !compare {
+		props["limit"] = map[string]any{"type": "integer", "minimum": 1, "maximum": int64(100), "default": 20}
+		props["before"] = number
+		return objectSchema(props, "object", "ref")
+	}
+	props["version_from"] = number
+	props["version_to"] = number
+	props["fields"] = map[string]any{"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true,
+		"items": map[string]any{"type": "string", "minLength": 1, "maxLength": 128}}
+	return objectSchema(props, "object", "ref", "version_from", "version_to", "fields")
 }
 
 var toolsByName = func() map[string]toolSpec {

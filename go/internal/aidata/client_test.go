@@ -582,7 +582,7 @@ func TestTLSHandshakeWholePhaseTimeout(t *testing.T) {
 	}
 }
 
-func TestReportRoutesNotFoundAreExplicitWithoutFallback(t *testing.T) {
+func TestOptionalRoutesNotFoundAreExplicitWithoutFallback(t *testing.T) {
 	var paths []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		paths = append(paths, r.Method+" "+r.URL.Path)
@@ -598,6 +598,8 @@ func TestReportRoutesNotFoundAreExplicitWithoutFallback(t *testing.T) {
 		body   []byte
 	}{
 		{http.MethodGet, ReportListPath, nil},
+		{http.MethodPost, VersionListPath, []byte(`{}`)},
+		{http.MethodPost, VersionComparePath, []byte(`{}`)},
 		{http.MethodPost, ReportDescribePath, []byte(`{"schemaVersion":1,"report":"R"}`)},
 		{http.MethodPost, ReportExecutePath, []byte(`{"schemaVersion":1,"report":"R","variant":"V"}`)},
 	}
@@ -620,6 +622,8 @@ func TestReportRoutesNotFoundAreExplicitWithoutFallback(t *testing.T) {
 	}
 	want := []string{
 		"GET " + ReportListPath,
+		"POST " + VersionListPath,
+		"POST " + VersionComparePath,
 		"POST " + ReportDescribePath,
 		"POST " + ReportExecutePath,
 	}

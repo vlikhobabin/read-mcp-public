@@ -15,7 +15,18 @@ type schemaSpec struct {
 	XML    string `json:"xml"`
 }
 
+type historyRequest struct {
+	Object      string      `json:"object"`
+	Ref         string      `json:"ref"`
+	Limit       json.Number `json:"limit,omitempty"`
+	Before      json.Number `json:"before,omitempty"`
+	VersionFrom json.Number `json:"versionFrom,omitempty"`
+	VersionTo   json.Number `json:"versionTo,omitempty"`
+	Fields      []any       `json:"fields,omitempty"`
+}
+
 type requestBody struct {
+	*historyRequest
 	SchemaVersion *int        `json:"schemaVersion,omitempty"`
 	Query         *querySpec  `json:"query,omitempty"`
 	Schema        *schemaSpec `json:"schema,omitempty"`
@@ -53,6 +64,18 @@ func newRequestBody(arguments map[string]any) requestBody {
 		var output any = map[string]any{"format": format}
 		body.Output = &output
 	}
+	return body
+}
+
+func buildHistoryBody(arguments map[string]any) requestBody {
+	body := newRequestBody(arguments)
+	h := &historyRequest{Object: arguments["object"].(string), Ref: arguments["ref"].(string)}
+	h.Limit, _ = arguments["limit"].(json.Number)
+	h.Before, _ = arguments["before"].(json.Number)
+	h.VersionFrom, _ = arguments["version_from"].(json.Number)
+	h.VersionTo, _ = arguments["version_to"].(json.Number)
+	h.Fields, _ = arguments["fields"].([]any)
+	body.historyRequest = h
 	return body
 }
 

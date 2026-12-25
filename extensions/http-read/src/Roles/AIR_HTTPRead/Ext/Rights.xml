@@ -66,4 +66,18 @@
 			<value>true</value>
 		</right>
 	</object>
+	<object>
+		<name>HTTPService.AIR_DataRead.URLTemplate.ListObjectVersions.Method.POST</name>
+		<right>
+			<name>Use</name>
+			<value>true</value>
+		</right>
+	</object>
+	<object>
+		<name>HTTPService.AIR_DataRead.URLTemplate.CompareObjectVersions.Method.POST</name>
+		<right>
+			<name>Use</name>
+			<value>true</value>
+		</right>
+	</object>
 </Rights>

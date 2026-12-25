@@ -8,20 +8,21 @@
 Read MCP заменяет [Live MCP](https://github.com/vlikhobabin/live-mcp-public).
 Первый выпуск основан на Go-версии Live MCP `v0.4.0`, но опубликован как
 самостоятельный продукт. Смена MCP-клиента не требует переустановки уже
-подключённого совместимого `AIDataRead 0.4.0`.
+подключённого совместимого `AIDataRead 0.4.0` для прежних операций.
+Для истории объектов БСП обновите оба компонента до версии `0.5.0`.
 
 ## Скачать и проверить
 
-В [релизе Read MCP v0.4.1](https://github.com/vlikhobabin/read-mcp-public/releases/tag/v0.4.1):
+[Read MCP v0.5.0](https://github.com/vlikhobabin/read-mcp-public/releases/tag/v0.5.0) включает следующие файлы.
 
 | Файл | Назначение |
 |---|---|
 | `read-mcp-for-1c-linux-amd64` | MCP-сервер для Linux x64 |
 | `read-mcp-for-1c-windows-amd64.exe` | MCP-сервер для Windows x64 |
-| `AIDataRead.cfe` | Расширение 1С 0.4.0, режим `TaxiEnableVersion8_2` |
+| `AIDataRead.cfe` | Расширение 1С 0.5.0, режим `TaxiEnableVersion8_2` |
 | `SHA256SUMS` | Контрольные суммы обоих бинарников и CFE |
 
-Скачайте нужный бинарник, `SHA256SUMS` и, если расширение ещё не установлено,
+Скачайте нужный бинарник, `SHA256SUMS` и, если устанавливаете или обновляете расширение,
 `AIDataRead.cfe`. До запуска или установки сверьте SHA-256 каждого скачанного
 файла со строкой для его точного имени в `SHA256SUMS`. Например, на Linux
 в каталоге с файлами:
@@ -60,7 +61,7 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -buildvcs=false \
 ## Подключение `AIDataRead`
 
 - Для чтения, СКД и встроенных отчётов используйте совместимую публикацию
-  `AIDataRead 0.4.0`; путь сервиса — `/hs/ai-data-read`. Исходники расширения
+  `AIDataRead 0.4.0` или `0.5.0`. Для истории требуется `0.5.0`. Путь сервиса — `/hs/ai-data-read`. Исходники расширения
   находятся в [`extensions/http-read/src/`](extensions/http-read/src/).
   Имя расширения и формат `AIDataRead.cfe` не менялись.
 - Перед установкой проверьте SHA-256 конкретного CFE по доверенному
@@ -112,12 +113,13 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -buildvcs=false \
 
 MCP `initialize` возвращает имя сервера `read-mcp`. Проверьте `ping_service`
 и `get_service_info`: доступность публикации сама по себе не подтверждает, что
-она ведёт к нужной ИБ. Девять инструментов:
+она ведёт к нужной ИБ. Read MCP 0.5.0 предоставляет 11 инструментов.
 
 - `ping_service`, `get_service_info`;
 - `validate_1c_query`, `execute_1c_query`;
 - `execute_dcs_schema`, `render_dcs_schema`;
-- `list_builtin_reports`, `describe_builtin_report`, `run_builtin_report`.
+- `list_builtin_reports`, `describe_builtin_report`, `run_builtin_report`
+- `list_object_versions`, `compare_object_versions`
 
 Вызовите `execute_1c_query` с `{"query_text":"ВЫБРАТЬ РАЗРЕШЕННЫЕ 1 КАК Проверка"}`:
 ожидается `success:true` и одна строка со значением `Проверка=1`. Для отчёта
@@ -128,6 +130,33 @@ Demo `1.0.41.3`; профиль БИТ.Финанс и ОСВ в комплек�
 указывает на XLSX на машине MCP-процесса. Параметры, отклики и примеры — в
 [справочнике HTTP](extensions/http-read/docs/standalone/HTTP-REFERENCE.md).
 
+### История объектов БСП
+
+Проверьте `capabilities.objectHistory` в `get_service_info`. В старом расширении
+этого поля нет. Значение `false` означает, что совместимая подсистема БСП
+недоступна. Остальные инструменты продолжают работать. При `true` доступ к
+конкретному объекту и снимкам всё равно зависит от прав пользователя 1С.
+
+1. Вызовите `list_object_versions` для документа или элемента справочника.
+   Пример аргументов с условным UUID приведён ниже.
+
+   ```json
+   {"object":"Документ.Заказ","ref":"00000000-0000-0000-0000-000000000001","limit":10}
+   ```
+
+2. Если `truncated=true`, передайте `nextBefore` как `before` следующего запроса.
+   Выберите две записи с `stored=true` и передайте их номера в
+   `compare_object_versions`. Например, для версий 3 и 7 запрос выглядит так.
+
+   ```json
+   {"object":"Документ.Заказ","ref":"00000000-0000-0000-0000-000000000001","version_from":3,"version_to":7,"fields":["Сумма"]}
+   ```
+
+Массив `changes` содержит только изменения выбранных реквизитов шапки.
+В одном запросе допустимы до 100 версий списка или до 16 реквизитов сравнения.
+Если снимка нет, сервис не подставляет текущие значения. Условия доступа
+и ограничения типов описаны в [разделе 18 HTTP-контракта](extensions/http-read/docs/standalone/HTTP-REFERENCE.md).
+
 ### Большие результаты
 
 Для успешного HTTP-ответа Read MCP сверяет режим и основную выдачу с
@@ -137,7 +166,7 @@ Demo `1.0.41.3`; профиль БИТ.Финанс и ОСВ в комплек�
 
 Read MCP принимает HTTP-ответы до 6 МиБ (6 291 456 байт) включительно после
 распаковки gzip. Это максимальный размер ответа СКД и встроенного отчёта
-в AIDataRead 0.4.0. Для запросов 1С действует меньший предел сервиса в 4 МиБ.
+в AIDataRead 0.5.0. Для запросов 1С действует меньший предел сервиса в 4 МиБ.
 Клиент проверяет объём всех ответов, включая ошибки и потоки без
 `Content-Length`. При первом лишнем байте он прекращает чтение и возвращает
 `error_kind: "upstream_response_too_large"`, HTTP-статус и предел в

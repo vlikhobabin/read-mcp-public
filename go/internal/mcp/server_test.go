@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -352,7 +353,7 @@ func TestValidateArgumentsRejectsLocallyInvalidForms(t *testing.T) {
 	})
 }
 
-func TestServerAdvertisesNineToolsInFixedOrder(t *testing.T) {
+func TestServerAdvertisesToolsInFixedOrder(t *testing.T) {
 	names := make([]string, 0, len(toolSpecs))
 	for _, spec := range toolSpecs {
 		names = append(names, spec.name)
@@ -370,6 +371,7 @@ func TestServerAdvertisesNineToolsInFixedOrder(t *testing.T) {
 		ToolReportList,
 		ToolReportDescribe,
 		ToolReportRun,
+		ToolVersionList, ToolVersionCompare,
 	}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("tool order = %v, want %v", names, want)
@@ -462,6 +464,24 @@ func TestBuiltinReportRunRequiresVariantLocally(t *testing.T) {
 	}
 }
 
+const historyTarget = `"object":"Документ.Заказ","ref":"00000000-0000-0000-0000-000000000001"`
+
+func TestHistoryRequests(t *testing.T) {
+	raw := `{` + historyTarget + `,"version_from":1,"version_to":3,"fields":["Сумма"]}`
+	body := mustBody(t, ToolVersionCompare, raw)
+	if got, want := string(body), `{`+historyTarget+`,"versionFrom":1,"versionTo":3,"fields":["Сумма"]}`; got != want {
+		t.Fatalf("compare: %s", got)
+	}
+	list := `{` + historyTarget + `,"limit":1,"before":4}`
+	if got := string(mustBody(t, ToolVersionList, list)); got != list {
+		t.Fatalf("list: %s", got)
+	}
+	mustValidationError(t, ToolVersionList, strings.Replace(list, "1,", "101,", 1))
+	for _, fields := range []string{`[]`, `[1]`, `["Сумма","сумма"]`} {
+		mustValidationError(t, ToolVersionCompare, strings.Replace(raw, `["Сумма"]`, fields, 1))
+	}
+}
+
 func TestToolRoutingAndLocalErrors(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -487,6 +507,10 @@ func TestToolRoutingAndLocalErrors(t *testing.T) {
 			`"mode":"report-describe","report":{"name":"ОстаткиТоваровНаСкладах","variants":[]}`},
 		{ToolReportRun, `{"report":"ОстаткиТоваровНаСкладах","variant":"Основной"}`, "POST /v1/report/execute/",
 			`"mode":"report-execute","tableDocument":{"cells":[]}`},
+		{ToolVersionList, `{` + historyTarget + `,"limit":1}`, "POST /v1/history/list/",
+			`"mode":"history-list","versions":[{"version":3}],"truncated":true,"nextBefore":3`},
+		{ToolVersionCompare, `{` + historyTarget + `,"version_from":1,"version_to":3,"fields":["Сумма"]}`, "POST /v1/history/compare/",
+			`"mode":"history-compare","changes":[{"field":"Сумма","before":100,"after":120}],"truncated":false`},
 	}
 	responses := make(map[string]string, len(cases))
 	for _, tc := range cases {
@@ -570,6 +594,9 @@ func TestToolRoutingAndLocalErrors(t *testing.T) {
 			payload, ok := result.StructuredContent.(map[string]any)
 			if !ok || result.IsError || payload["success"] != true {
 				t.Fatalf("expected the route's successful response, got %v", payload)
+			}
+			if tc.name == ToolVersionList && (payload["truncated"] != true || fmt.Sprint(payload["nextBefore"]) != "3") {
+				t.Fatalf("missing pagination details: %v", payload)
 			}
 		})
 	}
